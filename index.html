@@ -26,7 +26,7 @@ button:hover,select:hover{border-color:var(--tx)}
 .chip.on{background:var(--c,var(--ac));color:var(--cc,var(--bg))}
 details{position:relative}
 summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius:8px;background:var(--sf);list-style:none}
-.menu{position:absolute;right:0;z-index:5;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:12px;display:grid;gap:8px;min-width:250px;margin-top:4px}
+.menu{position:absolute;right:0;z-index:5;background:var(--sf);border:1px solid var(--ln);border-radius:10px;padding:12px;display:grid;gap:8px;min-width:260px;margin-top:4px}
 .menu label{display:flex;gap:8px;align-items:center}
 #board{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(215px,1fr);gap:10px;overflow-x:auto;padding:0 16px 24px;scroll-snap-type:x proximity}
 .col{background:color-mix(in srgb,var(--sf) 50%,transparent);border:1px solid var(--ln);border-radius:12px;padding:8px;min-height:62vh;scroll-snap-align:start}
@@ -42,7 +42,7 @@ summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius
 .r1 input{margin-top:3px;width:17px;height:17px}
 .x{flex:1;word-break:break-word}
 .r2{display:flex;gap:2px;margin-top:6px;align-items:center;font-size:12px}
-.r2 select{padding:2px 4px;font-size:12px;max-width:72px}
+.r2 select{padding:2px 4px;font-size:12px;max-width:78px}
 .r2 button{padding:1px 6px;border:0;background:none;font-size:15px}
 .tag{font-size:12px;color:var(--mu);margin-right:auto}
 .late .tag{color:var(--rd)}
@@ -58,17 +58,18 @@ summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius
 <button id="ud" title="Rückgängig">⟲</button>
 <button id="mic" class="pri" title="Sprachbefehl">🎤</button>
 <details><summary>Mehr</summary><div class="menu">
+<button id="nw">Offenes dieser Woche in die nächste schieben</button>
 <label><input type="checkbox" id="hd"> Erledigte ausblenden</label>
 <label><input type="checkbox" id="ro"> Offene Aufgaben auf heute schieben</label>
 <button id="ex">Backup exportieren</button>
-<label class="btn"><button type="button" onclick="this.nextElementSibling.click()">Backup importieren</button><input id="im" type="file" accept=".json" hidden></label>
+<label><button type="button" onclick="this.nextElementSibling.click()">Backup importieren</button><input id="im" type="file" accept=".json" hidden></label>
 <button id="acc">Lokaler Modus</button>
 </div></details>
 </header>
 <form id="f" class="bar">
 <input id="in" type="text" placeholder="Neue Aufgabe" autocomplete="off">
 <select id="cc"></select><select id="dd"></select>
-<select id="rp"><option value="">einmalig</option><option value="d">täglich</option><option value="w">wöchentlich</option></select>
+<select id="rp"><option value="">einmalig</option><option value="d">täglich</option><option value="w">jede Woche</option></select>
 <button class="pri">Hinzufügen</button>
 <input type="color" id="cp" value="#8a4fd6" title="Farbe für neue Kategorie"><button type="button" id="nc">+ Kategorie</button>
 </form>
@@ -80,53 +81,84 @@ summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
-// === Hier die Firebase-Web-App-Daten eintragen (Projekteinstellungen > Deine Apps) ===
 const FB={apiKey:"AIzaSyDpq9QqJF3h_lBhrv2wdCoNabEKi44gBgk",authDomain:"wochenplaner-274a9.firebaseapp.com",projectId:"wochenplaner-274a9",appId:"1:671201353624:web:6c243e5c178704800415ed"};
+
 const D=["Montag","Dienstag","Mittwoch","Donnerstag","Freitag","Samstag","Sonntag"];
-const DW="montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|heute|morgen|sammelbecken|sammlung";
+const DW="montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag|heute|morgen|sammelbecken|sammlung|scheden|schäden|schaeden";
+const SP="#schaeden";
+const isD=d=>/^\d/.test(d||"");
+const NXT="(?:nächste[nr]?\\s+(?:woche\\s+)?)?";
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const iso=d=>{d=new Date(d);return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const add=(s,n)=>{const d=new Date(s+"T12:00");d.setDate(d.getDate()+n);return iso(d)};
 const today=()=>iso(new Date());
 const mon=s=>add(s,-((new Date(s+"T12:00").getDay()+6)%7));
+const wdOf=s=>new Date(s+"T12:00").getDay();
 const nid=()=>Math.random().toString(36).slice(2,9);
 const fmt=s=>s.slice(8)+"."+s.slice(5,7)+".";
 
-let S={tasks:[],cats:[{id:"a",n:"Arbeit",c:"#2f6fdb"},{id:"p",n:"Privat",c:"#2f9e5b"},{id:"e",n:"Einkauf",c:"#e07a1f"}],roll:true,hide:false};
+let S={tasks:[],series:[],cats:[{id:"a",n:"Arbeit",c:"#2f6fdb"},{id:"p",n:"Privat",c:"#2f9e5b"},{id:"e",n:"Einkauf",c:"#e07a1f"}],roll:true,hide:false};
 try{Object.assign(S,JSON.parse(localStorage.getItem("wp")||"{}"))}catch(e){}
 let wk=mon(today()),flt="",undo=[],cloud=null,uid=null,unsub=null,dr=null;
 
+// Wiederholungen: eine Serie erzeugt ihre Termine selbst, für jede Woche, ohne Ablaufdatum.
+function occurs(s,d){return d>=s.start&&!(s.skip||[]).includes(d)&&(s.r==="d"||wdOf(d)===s.wd)}
+function migrate(){
+  S.series=S.series||[];
+  const rs=S.tasks.filter(k=>k.r);if(!rs.length)return false;
+  const g={};
+  rs.forEach(k=>{const key=k.t+"|"+k.c+"|"+k.r;(g[key]=g[key]||[]).push(k)});
+  Object.values(g).forEach(a=>{
+    const ds=a.map(k=>k.o||k.d||"").filter(Boolean).sort(),first=ds[0]||today();
+    const s={id:nid(),t:a[0].t,c:a[0].c,r:a[0].r,wd:wdOf(first),start:first,done:{},skip:[],p:a[0].p|0};
+    a.forEach(k=>{if(k.ok&&k.d)s.done[k.d]=1});
+    S.series.push(s);
+  });
+  S.tasks=S.tasks.filter(k=>!k.r);return true;
+}
+
 function save(){
   try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
-  if(cloud&&uid)cloud.collection("users").doc(uid).set(S).catch(()=>{});
+  if(cloud&&uid)cloud.collection("users").doc(uid).set(S).catch(e=>say("Sync-Fehler: "+e.code));
   render();
 }
-function mut(f){undo.push(JSON.stringify(S.tasks));if(undo.length>30)undo.shift();f();save()}
-function back(){if(!undo.length)return say("Nichts zum Rückgängigmachen");S.tasks=JSON.parse(undo.pop());save();say("Rückgängig gemacht")}
+function mut(f){undo.push(JSON.stringify({t:S.tasks,s:S.series}));if(undo.length>30)undo.shift();f();save()}
+function back(){if(!undo.length)return say("Nichts zum Rückgängigmachen");const o=JSON.parse(undo.pop());S.tasks=o.t;S.series=o.s;save();say("Rückgängig gemacht")}
 function roll(){
   if(!S.roll)return;const t=today();let ch=0;
-  S.tasks.forEach(k=>{if(k.d&&k.d<t&&!k.ok){k.o=k.o||k.d;k.d=t;ch=1}});
+  S.tasks.forEach(k=>{if(isD(k.d)&&k.d<t&&!k.ok){k.o=k.o||k.d;k.d=t;ch=1}});
   if(ch)save();
 }
 function say(m){const e=$("#msg");e.textContent=m;e.style.display="block";clearTimeout(say.t);say.t=setTimeout(()=>e.style.display="none",4000)}
 
+function items(d){
+  const L=S.tasks.filter(k=>(k.d||"")===d);
+  if(isD(d))S.series.forEach(s=>{if(occurs(s,d))L.push({id:s.id,t:s.t,c:s.c,p:s.p,ok:s.done&&s.done[d]?1:0,d,r:s.r,ser:1})});
+  return L;
+}
+function moveOpts(){
+  const n=add(wk,7);
+  return `<option value="">→</option><option value="-">Sammel</option><option value="#schaeden">Scheden</option>`+
+    `<optgroup label="Diese Woche">${D.map((x,i)=>`<option value="${add(wk,i)}">${x.slice(0,2)} ${fmt(add(wk,i))}</option>`).join("")}</optgroup>`+
+    `<optgroup label="Nächste Woche">${D.map((x,i)=>`<option value="${add(n,i)}">${x.slice(0,2)} ${fmt(add(n,i))}</option>`).join("")}</optgroup>`;
+}
 function tile(k){
   const c=S.cats.find(x=>x.id===k.c)||{n:"ohne",c:"#999"};
-  const late=!k.ok&&((k.d&&k.d<today())||k.o);
+  const late=!k.ok&&(k.ser?(k.d<today()&&k.d>=add(today(),-7)):((isD(k.d)&&k.d<today())||k.o));
   const why=k.o&&!k.ok?" · fällig seit "+fmt(k.o):"";
-  return `<div class="t${k.ok?" done":""}${late?" late":""}" draggable="true" data-id="${k.id}" style="--c:${c.c}">
+  return `<div class="t${k.ok?" done":""}${late?" late":""}" draggable="true" data-id="${k.id}" data-date="${k.d||""}"${k.ser?' data-s="1"':""} style="--c:${c.c}">
 <div class="r1"><input type="checkbox" data-a="ok" ${k.ok?"checked":""}><span class="x">${esc(k.t)}</span></div>
-<div class="r2"><span class="tag">${esc(c.n)}${k.r?" ↻":""}${why}</span>
+<div class="r2"><span class="tag">${esc(c.n)}${k.ser?" ↻":""}${why}</span>
 <button data-a="star" class="star${k.p?" on":""}" title="Wichtig">★</button><button data-a="ed" title="Bearbeiten">✎</button><button data-a="del" title="Löschen">✕</button>
-<select data-a="mv" title="Verschieben"><option value="">→</option><option value="-">Sammel</option>${D.map((n,i)=>`<option value="${add(wk,i)}">${n.slice(0,2)}</option>`).join("")}</select></div></div>`;
+<select data-a="mv" title="Verschieben">${moveOpts()}</select></div></div>`;
 }
 
 function render(){
-  const t=today(),cols=[{k:"",n:"Sammelbecken",s:""}];
+  const t=today(),cols=[{k:"",n:"Sammelbecken",s:""},{k:SP,n:"Scheden",s:""}];
   for(let i=0;i<7;i++){const d=add(wk,i);cols.push({k:d,n:D[i],s:fmt(d)})}
   $("#board").innerHTML=cols.map(c=>{
-    const L=S.tasks.filter(k=>(k.d||"")===c.k&&(!flt||k.c===flt)&&!(S.hide&&k.ok))
+    const L=items(c.k).filter(k=>(!flt||k.c===flt)&&!(S.hide&&k.ok))
       .sort((a,b)=>(b.p|0)-(a.p|0)||(a.ok|0)-(b.ok|0));
     return `<section class="col${c.k&&c.k===t?" today":""}" data-d="${c.k}"><h2>${c.n}<small>${c.s}</small></h2>${L.map(tile).join("")}</section>`;
   }).join("");
@@ -134,33 +166,54 @@ function render(){
   $("#chips").innerHTML=`<button class="chip${flt?"":" on"}" data-c="">Alle</button>`+
     S.cats.map(c=>`<button class="chip${flt===c.id?" on":""}" data-c="${c.id}" style="--c:${c.c};--cc:#fff">${esc(c.n)}</button>`).join("");
   const dv=$("#dd").value,cv=$("#cc").value;
-  $("#dd").innerHTML='<option value="">Sammelbecken</option>'+D.map((n,i)=>`<option value="${add(wk,i)}">${n}</option>`).join("");
+  $("#dd").innerHTML='<option value="">Sammelbecken</option><option value="#schaeden">Scheden</option>'+
+    `<optgroup label="Diese Woche">${D.map((n,i)=>`<option value="${add(wk,i)}">${n}</option>`).join("")}</optgroup>`+
+    `<optgroup label="Nächste Woche">${D.map((n,i)=>`<option value="${add(wk,7+i)}">${n} (nächste Woche)</option>`).join("")}</optgroup>`;
   $("#cc").innerHTML=S.cats.map(c=>`<option value="${c.id}">${esc(c.n)}</option>`).join("");
   if([...$("#dd").options].some(o=>o.value===dv))$("#dd").value=dv;
   if([...$("#cc").options].some(o=>o.value===cv))$("#cc").value=cv;
   $("#hd").checked=!!S.hide;$("#ro").checked=S.roll!==false;
 }
 
-function done(k){
-  mut(()=>{
-    k.ok=k.ok?0:1;
-    if(k.ok&&k.r&&!k.sp){k.sp=1;S.tasks.push({...k,id:nid(),ok:0,sp:0,o:"",d:add(k.d||today(),k.r==="d"?1:7)})}
-  });
+// Einen Termin einer Serie einzeln verschieben: der Tag wird übersprungen, ein Einzeltermin entsteht.
+function detach(s,date,to){
+  s.skip=s.skip||[];if(!s.skip.includes(date))s.skip.push(date);
+  const was=s.done&&s.done[date]?1:0;
+  S.tasks.push({id:nid(),t:s.t,c:s.c,d:to,ok:was,p:s.p|0});
 }
+function moveTo(w,to,keep){
+  const id=w.dataset.id,date=w.dataset.date,dest=to==="-"?"":to;
+  if(w.dataset.s){const s=S.series.find(x=>x.id===id);if(s&&dest!==date)mut(()=>detach(s,date,dest))}
+  else{const k=S.tasks.find(x=>x.id===id);if(k&&dest!==(k.d||""))mut(()=>{k.d=dest;k.o=""})}
+}
+function done(k){mut(()=>k.ok=k.ok?0:1)}
 function act(el){
-  const w=el.closest(".t"),k=w&&S.tasks.find(x=>x.id===w.dataset.id),a=el.dataset.a;
-  if(!k)return;
+  const w=el.closest(".t");if(!w)return;
+  const a=el.dataset.a,date=w.dataset.date;
+  if(w.dataset.s){
+    const s=S.series.find(x=>x.id===w.dataset.id);if(!s)return;
+    if(a==="ok")mut(()=>{s.done=s.done||{};if(s.done[date])delete s.done[date];else s.done[date]=1});
+    else if(a==="star")mut(()=>s.p=s.p?0:1);
+    else if(a==="ed"){const v=prompt("Wiederkehrende Aufgabe umbenennen",s.t);if(v&&v.trim())mut(()=>s.t=v.trim())}
+    else if(a==="del"){
+      if(confirm("Alle Wiederholungen löschen?\nOK = ganze Serie löschen\nAbbrechen = nur diesen Tag überspringen"))mut(()=>S.series=S.series.filter(x=>x!==s));
+      else mut(()=>{s.skip=s.skip||[];s.skip.push(date)});
+    }
+    else if(a==="mv"&&el.value)moveTo(w,el.value);
+    return;
+  }
+  const k=S.tasks.find(x=>x.id===w.dataset.id);if(!k)return;
   if(a==="ok")done(k);
   else if(a==="star")mut(()=>k.p=k.p?0:1);
   else if(a==="del")mut(()=>S.tasks=S.tasks.filter(x=>x!==k));
   else if(a==="ed"){const v=prompt("Aufgabe bearbeiten",k.t);if(v&&v.trim())mut(()=>k.t=v.trim())}
-  else if(a==="mv"&&el.value)mut(()=>{k.d=el.value==="-"?"":el.value;k.o=""});
+  else if(a==="mv"&&el.value)moveTo(w,el.value);
 }
 $("#board").addEventListener("click",e=>{const el=e.target.closest("[data-a]");if(el&&el.tagName==="BUTTON")act(el)});
 $("#board").addEventListener("change",e=>{if(e.target.dataset.a)act(e.target)});
-$("#board").addEventListener("dragstart",e=>{const t=e.target.closest(".t");if(t){dr=t.dataset.id;e.dataTransfer.setData("text/plain",dr)}});
+$("#board").addEventListener("dragstart",e=>{const t=e.target.closest(".t");if(t){dr=t;e.dataTransfer.setData("text/plain",t.dataset.id)}});
 $("#board").addEventListener("dragover",e=>{const c=e.target.closest(".col");if(c){e.preventDefault();document.querySelectorAll(".over").forEach(x=>x.classList.remove("over"));c.classList.add("over")}});
-$("#board").addEventListener("drop",e=>{e.preventDefault();const c=e.target.closest(".col"),k=S.tasks.find(x=>x.id===dr);if(c&&k)mut(()=>{k.d=c.dataset.d;k.o=""});dr=null});
+$("#board").addEventListener("drop",e=>{e.preventDefault();const c=e.target.closest(".col");if(c&&dr)moveTo(dr,c.dataset.d||"-");dr=null});
 $("#board").addEventListener("dragend",()=>document.querySelectorAll(".over").forEach(x=>x.classList.remove("over")));
 
 $("#chips").addEventListener("click",e=>{const b=e.target.closest("[data-c]");if(b){flt=b.dataset.c;render()}});
@@ -173,8 +226,23 @@ $("#chips").addEventListener("contextmenu",e=>{
 });
 $("#nc").onclick=()=>{const n=prompt("Name der neuen Kategorie");if(n&&n.trim())mut(()=>S.cats.push({id:nid(),n:n.trim(),c:$("#cp").value}))};
 
-function addTask(t,c,d,r){mut(()=>S.tasks.push({id:nid(),t,c,d,r,ok:0,p:0}))}
+function addTask(t,c,d,r){
+  mut(()=>{
+    if(r){const st=isD(d)?d:today();S.series.push({id:nid(),t,c,r,wd:wdOf(st),start:st,done:{},skip:[],p:0})}
+    else S.tasks.push({id:nid(),t,c,d,ok:0,p:0});
+  });
+}
 $("#f").onsubmit=e=>{e.preventDefault();const t=$("#in").value.trim();if(!t)return;addTask(t,$("#cc").value,$("#dd").value,$("#rp").value);$("#in").value=""};
+
+// Alles Offene der angezeigten Woche auf den gleichen Wochentag der nächsten Woche schieben
+$("#nw").onclick=()=>{
+  const a=wk,b=add(wk,6);let n=0;
+  mut(()=>{
+    S.tasks.forEach(k=>{if(k.d&&k.d>=a&&k.d<=b&&!k.ok){k.d=add(k.d,7);k.o="";n++}});
+    S.series.forEach(s=>{for(let i=0;i<7;i++){const d=add(a,i);if(occurs(s,d)&&!(s.done&&s.done[d])&&s.r==="w"&&d>=today()){detach(s,d,add(d,7));n++}}});
+  });
+  say(n+" Aufgaben in die nächste Woche geschoben");
+};
 
 $("#pv").onclick=()=>{wk=add(wk,-7);render()};
 $("#nx").onclick=()=>{wk=add(wk,7);render()};
@@ -183,28 +251,43 @@ $("#ud").onclick=back;
 $("#hd").onchange=()=>{S.hide=$("#hd").checked;save()};
 $("#ro").onchange=()=>{S.roll=$("#ro").checked;roll();save()};
 $("#ex").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"}));a.download="wochenplaner-"+today()+".json";a.click()};
-$("#im").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const o=JSON.parse(t);if(!Array.isArray(o.tasks))throw 0;mut(()=>{S.tasks=o.tasks;S.cats=o.cats||S.cats});say("Backup importiert")}catch(x){say("Datei nicht lesbar")}})};
+$("#im").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const o=JSON.parse(t);if(!Array.isArray(o.tasks))throw 0;mut(()=>{S.tasks=o.tasks;S.series=o.series||[];S.cats=o.cats||S.cats;migrate()});say("Backup importiert")}catch(x){say("Datei nicht lesbar")}})};
 
 // === Sprachsteuerung ===
 const SR=window.SpeechRecognition||window.webkitSpeechRecognition;
-function dayOf(w){w=w.toLowerCase();if(w==="heute")return today();if(w==="morgen")return add(today(),1);if(/^sammel/.test(w))return"";return add(wk,D.findIndex(d=>d.toLowerCase()===w))}
+function dayOf(w){
+  w=w.toLowerCase().trim();
+  if(w==="heute")return today();if(w==="morgen")return add(today(),1);if(/^sammel/.test(w))return"";if(/^sch(ä|ae|e)den$/.test(w))return SP;
+  const nx=/^nächste/.test(w),name=w.split(/\s+/).pop(),i=D.findIndex(d=>d.toLowerCase()===name);
+  if(i<0)return"";
+  return nx?add(mon(today()),7+i):add(wk,i);
+}
 function find(q){q=q.trim().toLowerCase().replace(/[.,!?]/g,"");return S.tasks.find(k=>k.t.toLowerCase().includes(q))}
+function findS(q,d){q=q.trim().toLowerCase().replace(/[.,!?]/g,"");return S.series.find(s=>s.t.toLowerCase().includes(q)&&occurs(s,d))}
 function cmd(s){
   s=s.trim().replace(/[.!?]$/,"");let m;
   if(/^(rückgängig|zurück|mach.*rückgängig)/i.test(s))return back();
   if(m=s.match(/^(?:neue aufgabe|aufgabe hinzufügen|füge hinzu|neu)\s+(.+)$/i)){
     let t=m[1],c=S.cats[0]?S.cats[0].id:"",d="",r="";
     t=t.replace(/,?\s*kategorie\s+(\S+)/i,(_,w)=>{const x=S.cats.find(y=>y.n.toLowerCase().startsWith(w.toLowerCase()));if(x)c=x.id;return""});
-    t=t.replace(new RegExp(",?\\s*(?:am |für |auf )?("+DW+")\\b","i"),(_,w)=>{d=dayOf(w);return""});
-    t=t.replace(/,?\s*(täglich|wöchentlich)/i,(_,w)=>{r=w[0].toLowerCase()==="t"?"d":"w";return""}).trim();
+    t=t.replace(new RegExp(",?\\s*(?:am |für |auf )?("+NXT+"(?:"+DW+"))\\b","i"),(_,w)=>{d=dayOf(w);return""});
+    t=t.replace(/,?\s*(täglich|wöchentlich|jede woche)/i,(_,w)=>{r=w[0].toLowerCase()==="t"?"d":"w";return""}).trim();
     if(!t)return say("Aufgabe nicht verstanden");
     addTask(t[0].toUpperCase()+t.slice(1),c,d,r);return say("Hinzugefügt: "+t);
   }
-  if(m=s.match(new RegExp("^(?:verschiebe|schiebe)\\s+(.+?)\\s+(?:auf|nach|zu)\\s+("+DW+")$","i"))){
-    const k=find(m[1]);if(!k)return say("Nicht gefunden: "+m[1]);
-    const d=dayOf(m[2]);mut(()=>{k.d=d;k.o=""});return say("Verschoben: "+k.t);
+  if(m=s.match(new RegExp("^(?:verschiebe|schiebe)\\s+(.+?)\\s+(?:auf|nach|zu)\\s+("+NXT+"(?:"+DW+"))$","i"))){
+    const d=dayOf(m[2]),k=find(m[1]);
+    if(k){mut(()=>{k.d=d;k.o=""});return say("Verschoben: "+k.t)}
+    const ser=findS(m[1],today());
+    if(ser){mut(()=>detach(ser,today(),d));return say("Heutigen Termin verschoben: "+ser.t)}
+    return say("Nicht gefunden: "+m[1]);
   }
-  if(m=s.match(/^(?:erledigt|hake)\s+(.+?)(?:\s+ab)?$/i)){const k=find(m[1]);if(!k)return say("Nicht gefunden: "+m[1]);if(!k.ok)done(k);return say("Erledigt: "+k.t)}
+  if(m=s.match(/^(?:erledigt|hake)\s+(.+?)(?:\s+ab)?$/i)){
+    const k=find(m[1]);if(k){if(!k.ok)done(k);return say("Erledigt: "+k.t)}
+    const ser=findS(m[1],today());
+    if(ser){mut(()=>{ser.done=ser.done||{};ser.done[today()]=1});return say("Erledigt: "+ser.t)}
+    return say("Nicht gefunden: "+m[1]);
+  }
   if(m=s.match(/^(?:lösche|entferne)\s+(.+)$/i)){const k=find(m[1]);if(!k)return say("Nicht gefunden: "+m[1]);mut(()=>S.tasks=S.tasks.filter(x=>x!==k));return say("Gelöscht: "+k.t)}
   say("Nicht verstanden: "+s);
 }
@@ -229,6 +312,8 @@ function initCloud(){
     if(u)unsub=db.collection("users").doc(uid).onSnapshot(s=>{
       if(s.metadata.hasPendingWrites)return;
       if(s.exists)Object.assign(S,s.data());else save();
+      S.series=S.series||[];
+      if(migrate())save();
       roll();render();
     });
   });
@@ -237,6 +322,7 @@ function initCloud(){
 
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)roll()});
 if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
+if(migrate())save();
 roll();render();initCloud();
 </script>
 </body>
