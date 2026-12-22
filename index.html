@@ -64,6 +64,8 @@ summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius
 <button id="ex">Backup exportieren</button>
 <button id="rs">Früheren Stand dieses Geräts wiederherstellen</button>
 <label><button type="button" onclick="this.nextElementSibling.click()">Backup importieren</button><input id="im" type="file" accept=".json" hidden></label>
+<div id="st" style="font-size:12px;color:var(--mu)">Cloud: nicht angemeldet</div>
+<button id="sy">Jetzt mit Cloud abgleichen</button>
 <button id="acc">Lokaler Modus</button>
 </div></details>
 </header>
@@ -127,6 +129,7 @@ function save(auto){
   if(!auto)S.ts=Date.now();
   try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
   if(cloud&&uid&&synced)cloud.collection("users").doc(uid).set(S).catch(e=>say("Sync-Fehler: "+e.code));
+  else if(cloud&&uid&&!auto)setSt("Änderung bisher nur auf diesem Gerät – noch nicht mit Cloud abgeglichen");
   render();
 }
 function mut(f){undo.push(JSON.stringify({t:S.tasks,s:S.series}));if(undo.length>30)undo.shift();f();save()}
@@ -315,6 +318,29 @@ $("#mic").onclick=()=>{
 };
 
 // === Firebase: Anmeldung und Sync ===
+function setSt(t){const e=$("#st");if(e)e.textContent=t}
+function applySnap(s){
+  if(s.metadata.hasPendingWrites)return;
+  const fc=s.metadata.fromCache;
+  if(s.exists){
+    const d=s.data(),ct=d.ts||0,lt=S.ts||0;
+    if(ct>lt||(ct===lt&&!fc)){
+      // Cloud ist neuer (oder gleich alt und vom Server): Cloud übernehmen.
+      const mine=JSON.stringify([S.tasks,S.series,S.cats]),theirs=JSON.stringify([d.tasks||[],d.series||[],d.cats||S.cats]);
+      if(!stashed&&mine!==theirs&&(S.tasks.length||(S.series||[]).length)){stashed=true;try{localStorage.setItem("wp_prev",JSON.stringify(S))}catch(e){}}
+      S.tasks=d.tasks||[];S.series=d.series||[];S.cats=d.cats||S.cats;
+      if(d.roll!==undefined)S.roll=d.roll;
+      if(d.hide!==undefined)S.hide=d.hide;
+      S.ts=ct;
+      try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
+    }else if(lt>ct&&!fc){synced=true;save(true)}
+  }else if(!fc){synced=true;save(true)}
+  if(!fc)synced=true;
+  S.series=S.series||[];
+  if(migrate())save(true);
+  roll();render();
+  const n=new Date();setSt((s.metadata.fromCache?"Nur Zwischenspeicher, noch nicht vom Server – ":"Mit Cloud abgeglichen – ")+n.toLocaleTimeString("de-DE",{hour:"2-digit",minute:"2-digit"})+" Uhr");
+}
 function initCloud(){
   if(!FB.apiKey||!window.firebase)return;
   firebase.initializeApp(FB);
@@ -325,28 +351,9 @@ function initCloud(){
     if(unsub)unsub();uid=u?u.uid:null;
     $("#acc").textContent=u?"Abmelden ("+(u.displayName||u.email)+")":"Mit Google anmelden";
     synced=false;
-    if(u)unsub=db.collection("users").doc(uid).onSnapshot(s=>{
-      if(s.metadata.hasPendingWrites)return;
-      const fc=s.metadata.fromCache;
-      if(s.exists){
-        const d=s.data(),ct=d.ts||0,lt=S.ts||0;
-        if(ct>lt||(ct===lt&&!fc)){
-          // Cloud ist neuer (oder gleich alt und vom Server): Cloud übernehmen.
-          const mine=JSON.stringify([S.tasks,S.series,S.cats]),theirs=JSON.stringify([d.tasks||[],d.series||[],d.cats||S.cats]);
-          if(!stashed&&mine!==theirs&&(S.tasks.length||(S.series||[]).length)){stashed=true;try{localStorage.setItem("wp_prev",JSON.stringify(S))}catch(e){}}
-          S.tasks=d.tasks||[];S.series=d.series||[];S.cats=d.cats||S.cats;
-          if(d.roll!==undefined)S.roll=d.roll;
-          if(d.hide!==undefined)S.hide=d.hide;
-          S.ts=ct;
-          try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
-        }else if(lt>ct&&!fc){synced=true;save(true)}
-      }else if(!fc){synced=true;save(true)}
-      if(!fc)synced=true;
-      S.series=S.series||[];
-      if(migrate())save(true);
-      roll();render();
-    });
+    if(u)unsub=db.collection("users").doc(uid).onSnapshot(applySnap,e=>{synced=false;say("Sync-Fehler: "+e.code);setSt("Keine Verbindung zur Cloud ("+e.code+")")});
   });
+  $("#sy").onclick=()=>{if(!uid)return say("Erst mit Google anmelden");setSt("Gleiche ab …");cloud.collection("users").doc(uid).get({source:"server"}).then(applySnap).catch(e=>{say("Kein Kontakt zur Cloud: "+e.code);setSt("Kein Kontakt zur Cloud ("+e.code+")")})};
   $("#acc").onclick=()=>uid?firebase.auth().signOut():firebase.auth().signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e=>say(e.message));
 }
 
