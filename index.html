@@ -62,6 +62,7 @@ summary{cursor:pointer;padding:6px 10px;border:1px solid var(--ln);border-radius
 <label><input type="checkbox" id="hd"> Erledigte ausblenden</label>
 <label><input type="checkbox" id="ro"> Offene Aufgaben auf heute schieben</label>
 <button id="ex">Backup exportieren</button>
+<button id="rs">Früheren Stand dieses Geräts wiederherstellen</button>
 <label><button type="button" onclick="this.nextElementSibling.click()">Backup importieren</button><input id="im" type="file" accept=".json" hidden></label>
 <button id="acc">Lokaler Modus</button>
 </div></details>
@@ -118,9 +119,14 @@ function migrate(){
   S.tasks=S.tasks.filter(k=>!k.r);return true;
 }
 
-function save(){
+// Jede Änderung von dir bekommt einen Zeitstempel (S.ts). Ein Gerät mit älterem Stand
+// darf den neueren Stand in der Cloud nie überschreiben. Automatische Änderungen
+// (auto=true) ändern den Zeitstempel nicht und gehen erst nach dem ersten Abgleich mit der Cloud hoch.
+let synced=false,stashed=false;
+function save(auto){
+  if(!auto)S.ts=Date.now();
   try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
-  if(cloud&&uid)cloud.collection("users").doc(uid).set(S).catch(e=>say("Sync-Fehler: "+e.code));
+  if(cloud&&uid&&synced)cloud.collection("users").doc(uid).set(S).catch(e=>say("Sync-Fehler: "+e.code));
   render();
 }
 function mut(f){undo.push(JSON.stringify({t:S.tasks,s:S.series}));if(undo.length>30)undo.shift();f();save()}
@@ -128,7 +134,7 @@ function back(){if(!undo.length)return say("Nichts zum Rückgängigmachen");cons
 function roll(){
   if(!S.roll)return;const t=today();let ch=0;
   S.tasks.forEach(k=>{if(isD(k.d)&&k.d<t&&!k.ok){k.o=k.o||k.d;k.d=t;ch=1}});
-  if(ch)save();
+  if(ch)save(true);
 }
 function say(m){const e=$("#msg");e.textContent=m;e.style.display="block";clearTimeout(say.t);say.t=setTimeout(()=>e.style.display="none",4000)}
 
@@ -250,6 +256,15 @@ $("#td").onclick=()=>{wk=mon(today());render()};
 $("#ud").onclick=back;
 $("#hd").onchange=()=>{S.hide=$("#hd").checked;save()};
 $("#ro").onchange=()=>{S.roll=$("#ro").checked;roll();save()};
+$("#rs").onclick=()=>{
+  try{
+    const o=JSON.parse(localStorage.getItem("wp_prev")||"null");
+    if(!o||!Array.isArray(o.tasks))return say("Auf diesem Gerät ist kein früherer Stand gespeichert");
+    if(!confirm("Früheren Stand wiederherstellen?\n"+o.tasks.length+" Aufgaben und "+(o.series||[]).length+" Wiederholungen. Der aktuelle Stand wird ersetzt."))return;
+    mut(()=>{S.tasks=o.tasks;S.series=o.series||[];S.cats=o.cats||S.cats;migrate()});
+    say("Früherer Stand wiederhergestellt");
+  }catch(e){say("Wiederherstellen nicht möglich")}
+};
 $("#ex").onclick=()=>{const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([JSON.stringify(S,null,1)],{type:"application/json"}));a.download="wochenplaner-"+today()+".json";a.click()};
 $("#im").onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{try{const o=JSON.parse(t);if(!Array.isArray(o.tasks))throw 0;mut(()=>{S.tasks=o.tasks;S.series=o.series||[];S.cats=o.cats||S.cats;migrate()});say("Backup importiert")}catch(x){say("Datei nicht lesbar")}})};
 
@@ -309,11 +324,26 @@ function initCloud(){
   firebase.auth().onAuthStateChanged(u=>{
     if(unsub)unsub();uid=u?u.uid:null;
     $("#acc").textContent=u?"Abmelden ("+(u.displayName||u.email)+")":"Mit Google anmelden";
+    synced=false;
     if(u)unsub=db.collection("users").doc(uid).onSnapshot(s=>{
       if(s.metadata.hasPendingWrites)return;
-      if(s.exists)Object.assign(S,s.data());else save();
+      const fc=s.metadata.fromCache;
+      if(s.exists){
+        const d=s.data(),ct=d.ts||0,lt=S.ts||0;
+        if(ct>lt||(ct===lt&&!fc)){
+          // Cloud ist neuer (oder gleich alt und vom Server): Cloud übernehmen.
+          const mine=JSON.stringify([S.tasks,S.series,S.cats]),theirs=JSON.stringify([d.tasks||[],d.series||[],d.cats||S.cats]);
+          if(!stashed&&mine!==theirs&&(S.tasks.length||(S.series||[]).length)){stashed=true;try{localStorage.setItem("wp_prev",JSON.stringify(S))}catch(e){}}
+          S.tasks=d.tasks||[];S.series=d.series||[];S.cats=d.cats||S.cats;
+          if(d.roll!==undefined)S.roll=d.roll;
+          if(d.hide!==undefined)S.hide=d.hide;
+          S.ts=ct;
+          try{localStorage.setItem("wp",JSON.stringify(S))}catch(e){}
+        }else if(lt>ct&&!fc){synced=true;save(true)}
+      }else if(!fc){synced=true;save(true)}
+      if(!fc)synced=true;
       S.series=S.series||[];
-      if(migrate())save();
+      if(migrate())save(true);
       roll();render();
     });
   });
@@ -322,7 +352,7 @@ function initCloud(){
 
 document.addEventListener("visibilitychange",()=>{if(!document.hidden)roll()});
 if("serviceWorker" in navigator&&location.protocol.startsWith("http"))navigator.serviceWorker.register("sw.js").catch(()=>{});
-if(migrate())save();
+if(migrate())save(true);
 roll();render();initCloud();
 </script>
 </body>
